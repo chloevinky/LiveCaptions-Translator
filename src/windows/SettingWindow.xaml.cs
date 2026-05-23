@@ -46,6 +46,15 @@ namespace LiveCaptionsTranslator
                 sectionReferences[apiName] = FindName($"{apiName}Section") as StackPanel;
                 SwitchConfig(apiName, Translator.Setting.ConfigIndices[apiName]);
             }
+
+            // Pre-populate the OpenAI model dropdown with known modern models so users
+            // can pick one without typing or having to first call "Load Models".
+            if (OpenAIModelComboBox != null)
+            {
+                OpenAIModelComboBox.ItemsSource = OpenAIConfig.DEFAULT_MODELS
+                    .Select(id => new ModelsApiService.ModelInfo { Id = id, DisplayName = id })
+                    .ToList();
+            }
         }
 
         private void NewButton_Click(object sender, RoutedEventArgs e)
@@ -148,34 +157,64 @@ namespace LiveCaptionsTranslator
 
         private async void LoadModelsButton_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button button && button.Tag is string apiName && apiName == "LMStudio")
+            if (sender is not Button button || button.Tag is not string apiName)
+                return;
+
+            string baseUrl;
+            string apiKey = null;
+            string failureHint;
+
+            switch (apiName)
             {
-                string baseUrl = (Translator.Setting["LMStudio"] as LMStudioConfig)?.ApiUrl ?? "";
-
-                if (string.IsNullOrWhiteSpace(baseUrl))
-                {
-                    System.Windows.MessageBox.Show("Please set the API URL first.", "Load Models", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
-                    return;
-                }
-
-                button.IsEnabled = false;
-                try
-                {
-                    var models = await ModelsApiService.FetchModelsAsync(apiName, baseUrl);
-                    var comboBox = FindName($"{apiName}ModelComboBox") as ComboBox;
-                    if (comboBox != null)
+                case "LMStudio":
+                    baseUrl = (Translator.Setting["LMStudio"] as LMStudioConfig)?.ApiUrl ?? "";
+                    failureHint = "Check that the server is running.";
+                    if (string.IsNullOrWhiteSpace(baseUrl))
                     {
-                        comboBox.ItemsSource = models;
-                        if (models.Count > 0)
-                            System.Windows.MessageBox.Show($"Loaded {models.Count} model(s).", "Load Models", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
-                        else
-                            System.Windows.MessageBox.Show("No models found or unable to connect. Check that the server is running.", "Load Models", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                        System.Windows.MessageBox.Show(
+                            "Please set the API URL first.", "Load Models",
+                            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                        return;
                     }
-                }
-                finally
+                    break;
+                case "OpenAI":
+                    var openAiCfg = Translator.Setting["OpenAI"] as OpenAIConfig;
+                    baseUrl = openAiCfg?.ApiUrl;
+                    apiKey = openAiCfg?.ApiKey;
+                    failureHint = "Check that the API key is valid and you have network access.";
+                    if (string.IsNullOrWhiteSpace(apiKey))
+                    {
+                        System.Windows.MessageBox.Show(
+                            "Please set the API Key first.", "Load Models",
+                            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                        return;
+                    }
+                    break;
+                default:
+                    return;
+            }
+
+            button.IsEnabled = false;
+            try
+            {
+                var models = await ModelsApiService.FetchModelsAsync(apiName, baseUrl, apiKey);
+                var comboBox = FindName($"{apiName}ModelComboBox") as ComboBox;
+                if (comboBox != null)
                 {
-                    button.IsEnabled = true;
+                    comboBox.ItemsSource = models;
+                    if (models.Count > 0)
+                        System.Windows.MessageBox.Show(
+                            $"Loaded {models.Count} model(s).", "Load Models",
+                            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                    else
+                        System.Windows.MessageBox.Show(
+                            $"No models found or unable to connect. {failureHint}", "Load Models",
+                            System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 }
+            }
+            finally
+            {
+                button.IsEnabled = true;
             }
         }
 
@@ -184,6 +223,20 @@ namespace LiveCaptionsTranslator
             if (e.AddedItems.Count > 0 && e.AddedItems[0] is ModelsApiService.ModelInfo mi)
             {
                 var config = Translator.Setting["LMStudio"] as LMStudioConfig;
+                if (config != null)
+                {
+                    config.ModelName = mi.Id;
+                    if (sender is ComboBox cb)
+                        cb.Text = mi.Id;
+                }
+            }
+        }
+
+        private void OpenAIModelComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (e.AddedItems.Count > 0 && e.AddedItems[0] is ModelsApiService.ModelInfo mi)
+            {
+                var config = Translator.Setting["OpenAI"] as OpenAIConfig;
                 if (config != null)
                 {
                     config.ModelName = mi.Id;

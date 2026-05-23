@@ -112,6 +112,27 @@ namespace LiveCaptionsTranslator.models
 
     public class OpenAIConfig : BaseLLMConfig
     {
+        public const string DEFAULT_API_URL = "https://api.openai.com/v1/chat/completions";
+        public const string DEFAULT_MODEL = "gpt-5-mini";
+
+        public static readonly List<string> DEFAULT_MODELS = new()
+        {
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5-nano",
+            "gpt-5-chat-latest",
+            "gpt-4.1",
+            "gpt-4.1-mini",
+            "gpt-4o",
+            "gpt-4o-mini",
+            "gpt-4-turbo",
+            "o4-mini",
+            "o3",
+            "o3-mini",
+            "o1",
+            "o1-mini",
+        };
+
         public class Choice
         {
             public int index { get; set; }
@@ -139,7 +160,7 @@ namespace LiveCaptionsTranslator.models
         }
 
         private string apiKey = "";
-        private string apiUrl = "";
+        private string apiUrl = DEFAULT_API_URL;
 
         public string ApiKey
         {
@@ -158,6 +179,38 @@ namespace LiveCaptionsTranslator.models
                 apiUrl = value;
                 OnPropertyChanged("ApiUrl");
             }
+        }
+
+        public static bool IsReasoningModel(string modelName)
+        {
+            if (string.IsNullOrWhiteSpace(modelName))
+                return false;
+            string lower = modelName.Trim().ToLowerInvariant();
+            // GPT-5 family (except gpt-5-chat-latest, which behaves like a chat model)
+            // and the o-series reasoning models require max_completion_tokens
+            // and do not support a custom temperature.
+            if (lower.StartsWith("gpt-5") && !lower.StartsWith("gpt-5-chat"))
+                return true;
+            if (lower.StartsWith("o1") || lower.StartsWith("o3") ||
+                lower.StartsWith("o4") || lower.StartsWith("o5"))
+                return true;
+            return false;
+        }
+
+        public static string ResolveApiUrl(string apiUrl)
+        {
+            if (string.IsNullOrWhiteSpace(apiUrl))
+                return DEFAULT_API_URL;
+
+            string trimmed = apiUrl.Trim().TrimEnd('/');
+            // Auto-append /chat/completions if the user provided just a base URL
+            // (e.g. "https://api.openai.com/v1" or "https://example.com/openai").
+            if (!trimmed.Contains("/chat/completions", StringComparison.OrdinalIgnoreCase) &&
+                !trimmed.Contains("/responses", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed + "/chat/completions";
+            }
+            return trimmed;
         }
     }
 

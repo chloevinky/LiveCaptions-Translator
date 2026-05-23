@@ -83,6 +83,25 @@ namespace LiveCaptionsTranslator.models
         public Reasoning reasoning { get; set; } = new();
     }
 
+    public class OpenAIReasoningRequestData
+    {
+        // For GPT-5 family and o-series reasoning models.
+        // These models require `max_completion_tokens` (not `max_tokens`)
+        // and do not accept a custom `temperature` (only the default of 1).
+
+        public string model { get; set; }
+        public List<BaseLLMConfig.Message> messages { get; set; }
+        public int max_completion_tokens { get; set; } = 512;
+        public string reasoning_effort { get; set; } = "minimal";
+        public bool stream { get; set; } = false;
+
+        public OpenAIReasoningRequestData(string model, List<BaseLLMConfig.Message> messages)
+        {
+            this.model = model;
+            this.messages = messages;
+        }
+    }
+
     public class XAIRequestData(string model, List<BaseLLMConfig.Message> messages, double temperature)
         : BaseLLMRequestData(model, messages, temperature)
     {

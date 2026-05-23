@@ -57,6 +57,11 @@ namespace LiveCaptionsTranslator.apis
             string language = OpenAIConfig.SupportedLanguages.TryGetValue(
                 Translator.Setting.TargetLanguage, out var langValue) ? langValue : Translator.Setting.TargetLanguage;
 
+            string modelName = string.IsNullOrWhiteSpace(config.ModelName)
+                ? OpenAIConfig.DEFAULT_MODEL : config.ModelName;
+            string apiUrl = OpenAIConfig.ResolveApiUrl(config.ApiUrl);
+            bool isReasoningModel = OpenAIConfig.IsReasoningModel(modelName);
+
             var messages = new List<BaseLLMConfig.Message>
             {
                 new BaseLLMConfig.Message { role = "system", content = string.Format(Prompt, language) },
@@ -85,24 +90,34 @@ namespace LiveCaptionsTranslator.apis
             HttpResponseMessage response;
             try
             {
-                while (true)
+                if (isReasoningModel)
                 {
-                    var requestData = LLMRequestDataFactory.Create(openai_fallback_index,
-                        config.ModelName, messages, config.Temperature);
-                    string jsonContent = JsonSerializer.Serialize(requestData, requestData.GetType());
+                    var requestData = new OpenAIReasoningRequestData(modelName, messages);
+                    string jsonContent = JsonSerializer.Serialize(requestData);
                     var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
-
-                    response = await client.PostAsync(TextUtil.NormalizeUrl(config.ApiUrl), content, token);
-                    if (response.StatusCode != HttpStatusCode.BadRequest &&
-                        response.StatusCode != HttpStatusCode.UnprocessableEntity)
-                        break;
-                    Thread.Sleep(15);
-
-                    openai_fallback_index++;
-                    if (openai_fallback_index >= LLMRequestDataFactory.FallbackCount)
+                    response = await client.PostAsync(apiUrl, content, token);
+                }
+                else
+                {
+                    while (true)
                     {
-                        openai_fallback_index = 0;
-                        break;
+                        var requestData = LLMRequestDataFactory.Create(openai_fallback_index,
+                            modelName, messages, config.Temperature);
+                        string jsonContent = JsonSerializer.Serialize(requestData, requestData.GetType());
+                        var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+
+                        response = await client.PostAsync(apiUrl, content, token);
+                        if (response.StatusCode != HttpStatusCode.BadRequest &&
+                            response.StatusCode != HttpStatusCode.UnprocessableEntity)
+                            break;
+                        Thread.Sleep(15);
+
+                        openai_fallback_index++;
+                        if (openai_fallback_index >= LLMRequestDataFactory.FallbackCount)
+                        {
+                            openai_fallback_index = 0;
+                            break;
+                        }
                     }
                 }
             }
@@ -122,11 +137,16 @@ namespace LiveCaptionsTranslator.apis
             {
                 string responseString = await response.Content.ReadAsStringAsync();
                 var responseObj = JsonSerializer.Deserialize<OpenAIConfig.Response>(responseString);
-                var output = responseObj.choices[0].message.content;
+                if (responseObj?.choices == null || responseObj.choices.Count == 0)
+                    return "[ERROR] Translation Failed: Empty response from API";
+                var output = responseObj.choices[0].message?.content ?? string.Empty;
                 return RegexPatterns.ModelThinking().Replace(output, "");
             }
             else
-                return $"[ERROR] Translation Failed: HTTP Error - {response.StatusCode}";
+            {
+                string body = await response.Content.ReadAsStringAsync();
+                return $"[ERROR] Translation Failed: HTTP {(int)response.StatusCode} - {body}";
+            }
         }
 
         public static async Task<string> Ollama(string text, CancellationToken token = default)
